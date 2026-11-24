@@ -28,7 +28,7 @@ Each possible result's chance × its average count × its latest Auctionator pri
 
 - Green **weapons** of item level 21-30 give Greater Magic Essence on Forever instead of Lesser/Greater Astral Essence (dust and shard odds unchanged).
 - Green items of item level 51+ give a 22% essence (armor) or 22% dust (weapons) and a 3% shard, instead of the 20%/5% this addon used before (Classic reference: armor 20/5, weapons 22/3). The live Forever evidence for this is a single table, BootyBayBroker's (observed odds, the same for armor and weapons); Classic references such as warcraft.wiki.gg list 20%/5% for armor and 22%/3% for weapons.
-- Blue items of item level 56+ still count a 0.5% Nexus Crystal (worth about 6.6% of their value at current prices); sources disagree on it.
+- Blue items of item level 56+ give one Large Brilliant Shard (WoW Forever table); the Classic 0.5% Nexus Crystal is no longer counted.
 - Values sent to other addons (DisenchantValueAPI, e.g. Auctionator's "DE Value" column) are after the 5% cut too, unless `/dv ahcut off`.
 
 ## Disenchant with one button

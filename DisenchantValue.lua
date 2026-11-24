@@ -159,9 +159,10 @@ local function BuildUncommon(isWeapon)
 end
 
 -- Rare and epic items give shards (or Nexus Crystals), the same for armor and weapons.
--- Rare 56+: the 0.5% Nexus Crystal is disputed for WoW Forever (BootyBayBroker
--- lists 100% Large Brilliant Shard; WoW-Professions' Forever guide says about
--- 0.5% Nexus Crystal), so it is left as it was.
+-- Rare 56+: WoW Forever gives 100% Large Brilliant Shard x1 (BootyBayBroker's
+-- Forever table, client 1.60.1.71037, marked observed). The Classic Era 0.5%
+-- Nexus Crystal is not counted: at Nexus prices it overstated a blue's value
+-- by several percent and made blues priced at the shard look profitable.
 local ERA_RARE = {
 	{ 1, 25, { 100, 1, 1, SMALL_GLIMMERING } },
 	{ 26, 30, { 100, 1, 1, LARGE_GLIMMERING } },
@@ -170,7 +171,7 @@ local ERA_RARE = {
 	{ 41, 45, { 100, 1, 1, SMALL_RADIANT } },
 	{ 46, 50, { 100, 1, 1, LARGE_RADIANT } },
 	{ 51, 55, { 100, 1, 1, SMALL_BRILLIANT } },
-	{ 56, 999, { 99.5, 1, 1, LARGE_BRILLIANT }, { 0.5, 1, 1, NEXUS_CRYSTAL } },
+	{ 56, 999, { 100, 1, 1, LARGE_BRILLIANT } },
 }
 local ERA_EPIC = {
 	{ 1, 45, { 100, 2, 4, SMALL_RADIANT } },
