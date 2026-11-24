@@ -67,8 +67,12 @@ local function IsDisenchantable(classID, quality)
 end
 
 ---------------------------------------------------------------------------
--- Era (Vanilla) disenchant table, all item levels, uncommon/rare/epic.
--- Source: https://warcraft.wiki.gg/wiki/Disenchanting_tables
+-- WoW Forever disenchant table, all item levels, uncommon/rare/epic.
+-- Checked row by row against BootyBayBroker's Forever table
+-- (https://bootybaybroker.com/forever/crafting/disenchant, client 1.60.1.71037;
+-- brackets from the Forever client's table, build 1.60.1.70755). Rows Forever
+-- has no published data for are marked below and keep the Classic Era values
+-- (https://warcraft.wiki.gg/wiki/Disenchanting_tables).
 -- Rows: { minIlvl, maxIlvl, { chance%, minQty, maxQty, itemID }, ... }
 ---------------------------------------------------------------------------
 
@@ -173,6 +177,10 @@ local ERA_RARE = {
 	{ 51, 55, { 100, 1, 1, SMALL_BRILLIANT } },
 	{ 56, 999, { 100, 1, 1, LARGE_BRILLIANT } },
 }
+-- Epic: 40-55 match Forever (observed). The Nexus Crystal rows (56-60: 1,
+-- 61+: 1-2) are listed by BootyBayBroker as inferred, not observed, so they
+-- are unconfirmed for Forever. Below item level 40 (epic) and 5 (any quality)
+-- Forever has no published data; the Classic rows are kept.
 local ERA_EPIC = {
 	{ 1, 45, { 100, 2, 4, SMALL_RADIANT } },
 	{ 46, 50, { 100, 2, 4, LARGE_RADIANT } },
