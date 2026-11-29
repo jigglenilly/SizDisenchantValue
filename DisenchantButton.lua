@@ -177,9 +177,19 @@ local function Refresh()
 
 	local items, skipped = Scan()
 	count, skippedCount = #items, #skipped
-	-- Scan skips locked items, so mid-cast it can look empty. Keep the current
-	-- target until that slot is actually empty or holds a different item.
-	if items[1] then
+	-- Scan skips locked items, so mid-cast the list can look empty, or it can
+	-- start with a different green. Keep the current target while that slot is
+	-- still the same locked green: switching would leave Busy() looking at the
+	-- new unlocked slot, and a click could run /use without a successful /cast.
+	local keepLocked = false
+	if current then
+		local info = C_Container.GetContainerItemInfo(current.bag, current.slot)
+		keepLocked = info and info.hyperlink == current.link
+			and info.quality == QUALITY_UNCOMMON and info.isLocked
+	end
+	if keepLocked then
+		-- current stays
+	elseif items[1] then
 		current = items[1]
 	elseif current then
 		local info = C_Container.GetContainerItemInfo(current.bag, current.slot)
@@ -206,6 +216,12 @@ end
 local queued = false
 local due = 0
 local function QueueRefresh()
+	-- Do not schedule or write under lockdown. A timer started before combat
+	-- may still fire; tick must take the same path as Refresh().
+	if InCombatLockdown() then
+		needsRefresh = true
+		return
+	end
 	due = GetTime() + 0.2
 	if queued then return end
 	queued = true
@@ -216,6 +232,10 @@ local function QueueRefresh()
 			return
 		end
 		queued = false
+		if InCombatLockdown() then
+			needsRefresh = true
+			return
+		end
 		Refresh()
 	end
 	C_Timer.After(0.2, tick)
@@ -225,6 +245,10 @@ ns.QueueButtonRefresh = QueueRefresh
 -- A second pass after a cast or click, once loot has landed and the old item
 -- has left the bag. QueueRefresh coalesces repeats.
 local function QueueRefreshLater()
+	if InCombatLockdown() then
+		needsRefresh = true
+		return
+	end
 	QueueRefresh()
 	C_Timer.After(0.6, QueueRefresh)
 end
@@ -564,6 +588,9 @@ events:SetScript("OnEvent", function(_, event, ...)
 		end
 		button:Hide()
 	elseif event == "PLAYER_REGEN_ENABLED" then
+		-- Always queue a refresh, not only when needsRefresh is set: bag and
+		-- lock events during combat take the early-return path above and rely
+		-- on this to retarget once lockdown has ended.
 		watcher:Show()
 		UpdatePosition(true)
 		QueueRefresh()
