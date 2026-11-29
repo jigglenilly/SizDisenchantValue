@@ -177,27 +177,57 @@ local function Refresh()
 
 	local items, skipped = Scan()
 	count, skippedCount = #items, #skipped
-	current = items[1]
+	-- Scan skips locked items, so mid-cast it can look empty. Keep the current
+	-- target until that slot is actually empty or holds a different item.
+	if items[1] then
+		current = items[1]
+	elseif current then
+		local info = C_Container.GetContainerItemInfo(current.bag, current.slot)
+		if not (info and info.hyperlink == current.link and info.quality == QUALITY_UNCOMMON) then
+			current = nil
+		end
+	end
+
+	local macro = ""
 	if current then
-		button:SetAttribute("macrotext1", ("/cast %s\n/use %d %d"):format(name, current.bag, current.slot))
-	else
-		button:SetAttribute("macrotext1", "")
+		macro = ("/cast %s\n/use %d %d"):format(name, current.bag, current.slot)
+	end
+	if button:GetAttribute("macrotext1") ~= macro then
+		button:SetAttribute("macrotext1", macro)
 	end
 	button:SetText(("Disenchant (%d)"):format(count))
 	available = true
 	if UpdatePosition then UpdatePosition(true) end
 end
 
+-- Trailing debounce: later bag or spell events extend the wait so we refresh
+-- after the last change, not after the first (which can still see a locked or
+-- already-gone slot, then drop the event that follows).
 local queued = false
+local due = 0
 local function QueueRefresh()
+	due = GetTime() + 0.2
 	if queued then return end
 	queued = true
-	C_Timer.After(0.2, function()
+	local function tick()
+		local wait = due - GetTime()
+		if wait > 0.01 then
+			C_Timer.After(wait, tick)
+			return
+		end
 		queued = false
 		Refresh()
-	end)
+	end
+	C_Timer.After(0.2, tick)
 end
 ns.QueueButtonRefresh = QueueRefresh
+
+-- A second pass after a cast or click, once loot has landed and the old item
+-- has left the bag. QueueRefresh coalesces repeats.
+local function QueueRefreshLater()
+	QueueRefresh()
+	C_Timer.After(0.6, QueueRefresh)
+end
 
 -- True while a cast is in progress or the target item is locked (e.g. by a
 -- disenchant already underway). Clicking then would make /cast fail and leave
@@ -229,6 +259,7 @@ button:SetScript("PostClick", function(self)
 		self:SetAttribute("macrotext1", suppressed)
 	end
 	suppressed = nil
+	QueueRefreshLater()
 end)
 
 button:SetScript("OnEnter", function(self)
@@ -396,6 +427,15 @@ watcher:SetScript("OnUpdate", function(_, elapsed)
 	elapsedSince = 0
 	ticks = ticks + 1
 	UpdatePosition(false)
+	-- If bag events were missed, pick up a new or emptied slot within 0.5s.
+	if ticks % 5 == 0 and available and not InCombatLockdown() then
+		local stale = not current
+		if current then
+			local info = C_Container.GetContainerItemInfo(current.bag, current.slot)
+			if not (info and info.hyperlink == current.link) then stale = true end
+		end
+		if stale then QueueRefresh() end
+	end
 end)
 watcher:Hide()
 
@@ -479,15 +519,31 @@ button:SetScript("OnDragStop", function(self)
 end)
 
 local events = CreateFrame("Frame")
-events:RegisterEvent("PLAYER_LOGIN")
-events:RegisterEvent("BAG_UPDATE_DELAYED")
-events:RegisterEvent("PLAYER_REGEN_DISABLED")
-events:RegisterEvent("PLAYER_REGEN_ENABLED")
-events:RegisterEvent("SPELLS_CHANGED")
-events:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-events:RegisterEvent("CVAR_UPDATE")
-events:SetScript("OnEvent", function(_, event, unit, _, spellID)
+-- pcall: a missing event name must not abort the rest of this file.
+local function Register(event)
+	pcall(events.RegisterEvent, events, event)
+end
+Register("PLAYER_LOGIN")
+Register("BAG_UPDATE")
+Register("BAG_UPDATE_DELAYED")
+Register("ITEM_LOCK_CHANGED")
+Register("LOOT_CLOSED")
+Register("LOOT_READY")
+Register("PLAYER_REGEN_DISABLED")
+Register("PLAYER_REGEN_ENABLED")
+Register("SPELLS_CHANGED")
+Register("UNIT_SPELLCAST_SUCCEEDED")
+Register("GET_ITEM_INFO_RECEIVED")
+Register("CVAR_UPDATE")
+
+local function IsDisenchantSuccess(unit, arg2, arg3)
+	if unit ~= "player" then return false end
+	if arg2 == DISENCHANT_SPELL_ID or arg3 == DISENCHANT_SPELL_ID then return true end
+	local name = SpellName()
+	return name and (arg2 == name or arg3 == name) or false
+end
+
+events:SetScript("OnEvent", function(_, event, ...)
 	if event == "CVAR_UPDATE" then
 		if not InCombatLockdown() then RegisterClicks() end
 	elseif event == "PLAYER_LOGIN" then
@@ -497,7 +553,7 @@ events:SetScript("OnEvent", function(_, event, unit, _, spellID)
 		if d.ahCheck == nil then d.ahCheck = true end
 		watcher:Show()
 		HookBagWindows()
-		QueueRefresh()
+		QueueRefreshLater()
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		-- Still allowed here, just before the combat lockdown starts.
 		watcher:Hide()
@@ -509,13 +565,16 @@ events:SetScript("OnEvent", function(_, event, unit, _, spellID)
 		button:Hide()
 	elseif event == "PLAYER_REGEN_ENABLED" then
 		watcher:Show()
-		if needsRefresh then QueueRefresh() end
 		UpdatePosition(true)
+		QueueRefresh()
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-		-- Only disenchants matter here; bag changes are covered by BAG_UPDATE_DELAYED.
-		if unit == "player" and spellID == DISENCHANT_SPELL_ID then QueueRefresh() end
+		if IsDisenchantSuccess(...) then QueueRefreshLater() end
 	else
-		HookBagWindows() -- bag addons may create their windows after login
+		-- BAG_UPDATE, BAG_UPDATE_DELAYED, ITEM_LOCK_CHANGED, LOOT_CLOSED,
+		-- LOOT_READY, SPELLS_CHANGED, GET_ITEM_INFO_RECEIVED
+		if event == "SPELLS_CHANGED" or event == "GET_ITEM_INFO_RECEIVED" then
+			HookBagWindows() -- bag addons may create their windows after login
+		end
 		QueueRefresh()
 	end
 end)
