@@ -231,6 +231,45 @@ local function GetPrice(itemID)
 	if entry and entry.m and entry.m > 0 then return entry.m, true end
 end
 
+-- The last completed full Auctionator scan. On the modern auction house, the
+-- Full Scan button (with the replicate-scan option off) runs IncrementalScan
+-- and, when that scan finishes, writes TimeOfLastBrowseScan on
+-- Auctionator.SavedState (AUCTIONATOR_SAVEDVARS). TimeOfLastReplicateScan is a
+-- different, optional ReplicateItems scan and is not used here.
+local function ReadBrowseScanTime(t)
+	if type(t) ~= "table" then return end
+	local v = t.TimeOfLastBrowseScan
+	if type(v) == "number" and v > 0 then return v end
+end
+
+function ns.GetLastFullScanTime()
+	return ReadBrowseScanTime(Auctionator and Auctionator.SavedState)
+		or ReadBrowseScanTime(_G.AUCTIONATOR_SAVEDVARS)
+end
+
+-- Age of that scan, for the Deals header. now is unix time (defaults to time()).
+-- Wording: "Prices: 12m old", "Prices: 3h old", "Prices: 2d old", or "Prices: no scan".
+function ns.FormatPriceAge(scanTime, now)
+	if type(scanTime) ~= "number" or scanTime <= 0 then
+		return "Prices: no scan"
+	end
+	now = now or time()
+	local age = now - scanTime
+	if age < 0 then age = 0 end
+	if age < 60 then
+		return "Prices: <1m old"
+	end
+	local minutes = math.floor(age / 60)
+	if minutes < 60 then
+		return ("Prices: %dm old"):format(minutes)
+	end
+	local hours = math.floor(minutes / 60)
+	if hours < 24 then
+		return ("Prices: %dh old"):format(hours)
+	end
+	return ("Prices: %dd old"):format(math.floor(hours / 24))
+end
+
 -- Whether values are shown after the auction house cut (on unless /dv ahcut off).
 function ns.AHCutOn()
 	return not (db and db.ahCut == false)

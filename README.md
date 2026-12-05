@@ -59,6 +59,7 @@ A **Disenchant Deals** window opens beside the auction house and always draws on
 Other things you can do in the window:
 
 - Tick **Only show profitable** to hide items that aren't worth buying.
+- The header, to the right of that checkbox, shows how old Auctionator's last full scan is (for example, `Prices: 12m old`). After an hour it switches to hours, and after a day to days.
 - Use the number buttons to show only certain item levels. Hover over one to see which materials it gives.
 - Click a column name to sort by it.
 - Right-click an item to open it in the normal auction house view.

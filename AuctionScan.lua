@@ -17,6 +17,8 @@ by its expected disenchant value and shows them in a sortable list.
 	* DE value is what the materials sell for after the 5% auction house cut
 		(/dv ahcut off for the full price); profit is DE value less the buyout.
 		A gray DE value uses a saved price: Auctionator has no current one.
+	* The header shows how old Auctionator's last full scan is (for example,
+		"Prices: 12m old"), to the right of Only show profitable.
 	* Drag the panel by its title or any empty spot to move it anywhere on the
 		screen; the title-bar reset button or /dv ahreset puts it back beside the
 		auction house. The position is saved in DisenchantValueDB.ahPanelPos.
@@ -513,6 +515,7 @@ end)
 ---------------------------------------------------------------------------
 
 local PANEL_WIDTH = 680
+local PRICE_AGE_PERIOD = 15 -- seconds between header price-age refreshes
 -- Title bar only: tall enough for the close, minimize and reset buttons.
 local MINIMIZED_HEIGHT = 32
 local COLUMNS = {
@@ -851,6 +854,7 @@ local function SetMinimized(minimized)
 	SetWindowChromeShown(not IsMinimized())
 	UpdateTitle()
 	UpdateMinButton()
+	if not IsMinimized() then ns.UpdateAuctionPriceAge() end
 end
 
 local function InitRow(row, r)
@@ -1220,6 +1224,15 @@ local function CreatePanel()
 	profitableLabel:SetText("Only show profitable")
 	panel.profitable = profitable
 
+	-- Empty space to the right of "Only show profitable": age of the Auctionator
+	-- prices behind the DE values, from the last full scan.
+	local priceAge = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	priceAge:SetPoint("LEFT", profitableLabel, "RIGHT", 16, 0)
+	priceAge:SetPoint("RIGHT", -16, 0)
+	priceAge:SetJustifyH("RIGHT")
+	if priceAge.SetWordWrap then priceAge:SetWordWrap(false) end
+	panel.priceAge = priceAge
+
 	CreateBracketButtons(panel, scan)
 
 	-- The list area, laid out like Blizzard's AuctionHouseItemListTemplate (the
@@ -1276,7 +1289,7 @@ local function CreatePanel()
 	panel.list = list
 	panel.profitableLabel = profitableLabel
 
-	panel.body = { scan, profitable, profitableLabel, list, status }
+	panel.body = { scan, profitable, profitableLabel, priceAge, list, status }
 	if panel.bracketButtons then
 		for _, b in ipairs(panel.bracketButtons) do
 			panel.body[#panel.body + 1] = b
@@ -1292,6 +1305,7 @@ local function CreatePanel()
 		SetMinimized(IsMinimized())
 		Rebuild()
 		UpdateTab()
+		ns.UpdateAuctionPriceAge()
 	end)
 	panel:SetScript("OnHide", function()
 		if scanning then StopScan() end
@@ -1301,6 +1315,19 @@ local function CreatePanel()
 	panel:UpdateButtons()
 	panel:UpdateBrackets()
 	SetMinimized(IsMinimized())
+	ns.UpdateAuctionPriceAge()
+
+	-- Refresh the wording while the window stays open (minutes tick over, and a
+	-- new Auctionator full scan is picked up without closing the panel).
+	local ageClock = CreateFrame("Frame", nil, panel)
+	ageClock:SetScript("OnUpdate", function(self, elapsed)
+		self._elapsed = (self._elapsed or 0) + (elapsed or 0)
+		if self._elapsed < PRICE_AGE_PERIOD then return end
+		self._elapsed = 0
+		if panel:IsShown() and not IsMinimized() then
+			ns.UpdateAuctionPriceAge()
+		end
+	end)
 end
 
 -- A tab under the auction house, after its own tabs, that shows or hides the panel.
@@ -1345,6 +1372,19 @@ Update = function()
 	panel:UpdateButtons()
 end
 
+-- Paint the header price-age label from Auctionator's last full scan.
+function ns.UpdateAuctionPriceAge()
+	if not (panel and panel.priceAge) then return end
+	local scanTime = ns.GetLastFullScanTime and ns.GetLastFullScanTime()
+	panel.priceAge:SetText(ns.FormatPriceAge(scanTime))
+	local age = scanTime and (time() - scanTime) or nil
+	if not age or age >= 2 * 3600 then
+		panel.priceAge:SetTextColor(0.7, 0.7, 0.7)
+	else
+		panel.priceAge:SetTextColor(1, 1, 1)
+	end
+end
+
 function ns.ShowAuctionPanel()
 	if not (AuctionHouseFrame and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery) then return end
 	if not panel then
@@ -1360,12 +1400,14 @@ function ns.ShowAuctionPanel()
 	SetMinimized(IsMinimized())
 	panel:SetShown(IsPanelWanted())
 	UpdateTab()
+	if panel:IsShown() and not IsMinimized() then ns.UpdateAuctionPriceAge() end
 end
 
 -- Re-price everything (e.g. after new Auctionator prices).
 function ns.RefreshAuctionValues()
 	for _, r in ipairs(results) do Evaluate(r) end
 	Rebuild()
+	ns.UpdateAuctionPriceAge()
 end
 
 function ns.AuctionSlash(msg)
