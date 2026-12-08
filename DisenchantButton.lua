@@ -638,16 +638,26 @@ function ns.ButtonSlash(msg)
 			Refresh()
 		end
 	elseif cmd == "attach" then
-		-- Back under the bags. ("off" from older versions: leave it where it is on screen.)
+		-- on (or no word): back under the bags. off: back to the spot it was
+		-- moved to (saved in d.screenPos). The saved spot is kept while
+		-- attached, so on and off can be switched back and forth.
 		d.attach = (rest:lower() ~= "off")
-		d.anchor = nil
 		if d.attach then
-			d.screenPos, d.buttonPos = nil, nil
-		elseif not d.screenPos and button:IsShown() and button:GetLeft() then
-			local s = button:GetEffectiveScale()
-			d.screenPos = { x = button:GetLeft() * s, y = button:GetTop() * s }
+			-- On always means under the bags, not a window it was dropped on.
+			d.anchor = nil
 		end
-		Print(d.attach and "button is back under your bags" or "button stays where it is; Alt-drag it to move")
+		if not d.attach and not d.screenPos then
+			-- Never moved anywhere: remember where it is now (the last spot it
+			-- was placed at, which is still known while the bags are closed).
+			if placedX and placedY then
+				d.screenPos = { x = placedX, y = placedY }
+			elseif button:GetLeft() and button:GetTop() then
+				local s = button:GetEffectiveScale()
+				d.screenPos = { x = button:GetLeft() * s, y = button:GetTop() * s }
+			end
+		end
+		Print(d.attach and "button is back under your bags"
+			or "button detached: it stays at its spot and no longer follows your bags; Alt-drag it to move")
 		UpdatePosition(true)
 		Refresh()
 	elseif cmd == "ahcheck" then
