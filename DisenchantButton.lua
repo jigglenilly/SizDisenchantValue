@@ -393,6 +393,12 @@ end
 
 -- Screen position (pixels) of the button's top-left corner for this bag window.
 local function TargetSpot(d, bagFrame)
+	-- /dv attach on: under the bags, while the moved-to spot (screenPos) or the
+	-- window it was dropped on (anchor) stays saved for /dv attach off.
+	if d.forceUnderBags then
+		local bs = bagFrame:GetEffectiveScale()
+		return (bagFrame:GetLeft() + 8) * bs, (bagFrame:GetBottom() + 2) * bs
+	end
 	if d.attach == false and d.screenPos then
 		return d.screenPos.x, d.screenPos.y
 	end
@@ -507,11 +513,12 @@ local function Drop()
 	local s = button:GetEffectiveScale()
 	local left, top = button:GetLeft() * s, button:GetTop() * s
 	local target = WindowUnderCursor()
+	d.forceUnderBags = nil -- a moved button is no longer held under the bags
 	if target and target ~= button and target:GetLeft() then
 		local ts = target:GetEffectiveScale()
 		d.attach = true
 		d.anchor = { name = target:GetName(), x = left - target:GetLeft() * ts, y = top - target:GetTop() * ts }
-		d.screenPos, d.buttonPos = nil, nil
+		d.buttonPos = nil -- screenPos is kept: /dv attach off can still go back to it
 		Print("button attached to " .. target:GetName() .. ". It still only shows while your bags are open. /dv attach puts it back under the bags.")
 	else
 		d.attach = false
@@ -638,26 +645,33 @@ function ns.ButtonSlash(msg)
 			Refresh()
 		end
 	elseif cmd == "attach" then
-		-- on (or no word): back under the bags. off: back to the spot it was
-		-- moved to (saved in d.screenPos). The saved spot is kept while
-		-- attached, so on and off can be switched back and forth.
-		d.attach = (rest:lower() ~= "off")
-		if d.attach then
-			-- On always means under the bags, not a window it was dropped on.
-			d.anchor = nil
-		end
-		if not d.attach and not d.screenPos then
-			-- Never moved anywhere: remember where it is now (the last spot it
-			-- was placed at, which is still known while the bags are closed).
-			if placedX and placedY then
-				d.screenPos = { x = placedX, y = placedY }
-			elseif button:GetLeft() and button:GetTop() then
-				local s = button:GetEffectiveScale()
-				d.screenPos = { x = button:GetLeft() * s, y = button:GetTop() * s }
+		-- on (or no word): back under the bags. off: back to where it was moved:
+		-- the window it was dropped on (anchor), else the spot it was moved to
+		-- (screenPos). On only sets d.forceUnderBags and never deletes anchor or
+		-- screenPos, so on and off can be switched back and forth, also after a reload.
+		if rest:lower() ~= "off" then
+			d.forceUnderBags = true
+			Print("button is back under your bags")
+		else
+			d.forceUnderBags = nil
+			if d.anchor and d.anchor.name then
+				d.attach = true -- follow that window again
+				Print("button detached: it follows " .. d.anchor.name .. " again; Alt-drag it to move")
+			else
+				if not d.screenPos and not (d.buttonPos and d.buttonPos.point) then
+					-- Never moved anywhere: remember where it is now (the last spot it
+					-- was placed at, which is still known while the bags are closed).
+					if placedX and placedY then
+						d.screenPos = { x = placedX, y = placedY }
+					elseif button:GetLeft() and button:GetTop() then
+						local s = button:GetEffectiveScale()
+						d.screenPos = { x = button:GetLeft() * s, y = button:GetTop() * s }
+					end
+				end
+				d.attach = false
+				Print("button detached: it stays at its spot and no longer follows your bags; Alt-drag it to move")
 			end
 		end
-		Print(d.attach and "button is back under your bags"
-			or "button detached: it stays at its spot and no longer follows your bags; Alt-drag it to move")
 		UpdatePosition(true)
 		Refresh()
 	elseif cmd == "ahcheck" then
@@ -675,7 +689,8 @@ function ns.ButtonSlash(msg)
 			end
 		end
 		Print("bag windows known: " .. (#names > 0 and table.concat(names, ", ") or "none"))
-		Print(("attach: %s, anchor: %s, screenPos: %s"):format(tostring(d.attach),
+		Print(("attach: %s, held under bags (/dv attach on): %s, anchor: %s, screenPos: %s"):format(tostring(d.attach),
+			tostring(d.forceUnderBags and true or false),
 			tostring(d.anchor and d.anchor.name), tostring(d.screenPos and (d.screenPos.x .. "," .. d.screenPos.y))))
 		Print(("button shown: %s, visible: %s, at: %s, %s, strata %s"):format(tostring(button:IsShown()),
 			tostring(button:IsVisible()), tostring(button:GetLeft()), tostring(button:GetTop()), button:GetFrameStrata()))
