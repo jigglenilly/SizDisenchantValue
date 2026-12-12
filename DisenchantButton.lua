@@ -12,6 +12,7 @@ or key press, so it works through the items one press at a time.
 		only shows while the bags are open. /dv attach puts it back under the bags.
 		It hides in combat and comes back when combat ends.
 	* Bind a key: Game Menu > Options > Keybindings > AddOns > Disenchant Value.
+	* Trinkets are never disenchanted.
 	* Items skipped: ignored items (/dv ignore [item link]) and, with the auction
 		house check on, items whose auction price is higher than their expected
 		disenchant value.
@@ -98,8 +99,10 @@ local function Scan()
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			if info and info.quality == QUALITY_UNCOMMON and info.hyperlink and not info.isLocked then
-				local classID = select(6, C_Item.GetItemInfoInstant(info.hyperlink))
+				local _, _, _, equipLoc, _, classID = C_Item.GetItemInfoInstant(info.hyperlink)
+				-- Trinkets are left out entirely: never disenchanted, never listed as skipped.
 				if (classID == ITEMCLASS_WEAPON or classID == ITEMCLASS_ARMOR)
+					and equipLoc ~= "INVTYPE_TRINKET"
 					and not (ns.CannotDisenchant and ns.CannotDisenchant(info.itemID)) then
 					local reason = SkipReason(info.hyperlink, info.itemID)
 					if reason then

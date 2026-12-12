@@ -12,6 +12,7 @@ by its expected disenchant value and shows them in a sortable list.
 	* Bracket buttons filter by disenchant item level bracket (none ticked shows all).
 	* Click a row to buy the cheapest one at once, with no prompt (quick buy).
 		The row then shows the next cheapest; a price rise must be confirmed.
+		The "No auto buy" box turns this off: a click then opens the buy view instead.
 	* Right-click a row to open that item in the auction house's own buy view.
 	* Shift-click a row to link the item in chat.
 
@@ -49,6 +50,7 @@ local results = {}
 local seen = {}       -- browse result key -> entry, so repeated events do not add duplicates
 local sortKey, sortDesc = "profit", true
 local onlyProfitable = false
+local noAutoBuy = false -- clicks open the buy view instead of buying at once
 local brackets = {}   -- bracket index -> true for the brackets shown; none ticked shows all
 local view = {}       -- results after filtering, in display order
 
@@ -221,14 +223,18 @@ end
 -- Clicking a row buys the cheapest auction of that item at once, without a
 -- prompt. Buying (C_AuctionHouse.PlaceBid) only works inside the click itself,
 -- so the cheapest auction is looked up beforehand: when the mouse rests on a
--- row, after a buy (to show the next one) and on a click that finds no
--- lookup yet. A click only ever buys at the exact price the row shows; when a
--- lookup finds a higher price than the list had, the row is marked "price went
--- up" and the next click only confirms the new price, like Auctionator.
+-- row and on a click that finds no lookup yet. A click only ever buys at the
+-- exact price the row shows; when a lookup finds a higher price than the list
+-- had, the row is marked "price went up" and the next click only confirms the
+-- new price, like Auctionator.
+-- After a buy the next cheapest auction comes from the search results the
+-- auction house already holds, so it is ready at once. A new search right
+-- after a buy is often dropped by the server, which cost a long wait. The
+-- server also sends updated results after a purchase, and those refresh the offer.
 ---------------------------------------------------------------------------
 
 local OFFER_TTL = 60      -- seconds a looked-up auction is trusted for a buy
-local LOOKUP_TIMEOUT = 5  -- seconds to wait for search results before asking again
+local LOOKUP_TIMEOUT = 2  -- seconds to wait for search results before asking again
 local LOOKUP_TRIES = 3
 local SORT_BY_BUYOUT = { { sortOrder = (Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Buyout) or 4, reverseSort = false } }
 
@@ -236,6 +242,8 @@ local lookup        -- result whose cheapest auction is being looked up
 local lookupSent    -- its search query went out
 local lookupTries = 0
 local lookupToken = 0
+local current       -- result whose item search results the auction house holds
+local currentAt     -- when those results arrived
 local bought = {}   -- auctionID -> true: never offered again after buying it
 local hoveredRow    -- the list row under the mouse
 local pendingOpen   -- result waiting to be opened in the auction house's buy view
@@ -251,7 +259,61 @@ local function RemoveResult(r)
 			break
 		end
 	end
+	if current == r then current = nil end
 	Rebuild()
+end
+
+local function OfferReady(r)
+	local offer = r.offer
+	return offer and GetTime() - offer.at < OFFER_TTL and offer.price == r.buyout
+end
+
+local function RefreshTooltip(r)
+	if hoveredRow and hoveredRow.result == r and hoveredRow:IsMouseOver() then
+		hoveredRow:GetScript("OnEnter")(hoveredRow)
+	end
+end
+
+-- Makes the cheapest auction in the held search results r's offer.
+-- prefix goes before the status text. False when no auction is left in them.
+local function TakeOffer(r, prefix)
+	local itemKey = r.itemKey
+	local num = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
+	local best, count = nil, 0
+	for i = 1, num do
+		local info = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
+		if info and info.buyoutAmount and info.buyoutAmount > 0
+			and not info.containsOwnerItem and not bought[info.auctionID] then
+			count = count + (info.quantity or 1)
+			if not best or info.buyoutAmount < best.buyoutAmount then best = info end
+		end
+	end
+	if not best then return false end
+
+	local old = r.buyout
+	r.buyout = best.buyoutAmount
+	r.quantity = count
+	r.offer = { auctionID = best.auctionID, price = best.buyoutAmount, at = currentAt }
+	Evaluate(r)
+	if old and best.buyoutAmount > old and not r.priceUp then
+		r.priceUp, r.oldPrice = true, old
+	end
+	local text
+	if r.priceUp then
+		text = ("|cffff8000Price went up:|r %s now costs %s (was %s). Click it to confirm the new price.")
+			:format(Name(r), ns.CoinString(r.buyout), ns.CoinString(r.oldPrice))
+	else
+		text = ("%s: click to buy for %s."):format(Name(r), ns.CoinString(r.buyout))
+	end
+	SetStatus(prefix and (prefix .. " " .. text) or text)
+	Rebuild()
+	RefreshTooltip(r)
+	return true
+end
+
+-- The held search results for r are recent enough to buy from.
+local function HeldFresh(r)
+	return current == r and currentAt and GetTime() - currentAt < OFFER_TTL
 end
 
 local SendLookup
@@ -292,67 +354,42 @@ end
 
 local function LookUp(r)
 	if lookup == r then return end -- already on its way
+	-- Results already held for this item need no new search.
+	if HeldFresh(r) and TakeOffer(r) then return end
 	lookup, lookupSent, lookupTries = r, false, 0
 	SendLookup()
 end
 
-local function OfferReady(r)
-	local offer = r.offer
-	return offer and GetTime() - offer.at < OFFER_TTL and offer.price == r.buyout
-end
-
-local function RefreshTooltip(r)
-	if hoveredRow and hoveredRow.result == r and hoveredRow:IsMouseOver() then
-		hoveredRow:GetScript("OnEnter")(hoveredRow)
-	end
-end
-
--- Search results for the looked-up item: its cheapest auction becomes the offer.
+-- Search results arrived: for the looked-up item, or updated results for the
+-- held one (the server sends those after a purchase).
 local function OnItemResults(itemKey)
+	if noAutoBuy or type(itemKey) ~= "table" then return end
+	local key = ResultKey(itemKey)
 	local r = lookup
-	if not (r and lookupSent and type(itemKey) == "table" and ResultKey(itemKey) == ResultKey(r.itemKey)) then return end
-
-	local num = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
-	-- An empty first answer can be wrong; ask again before calling the item gone.
-	if num == 0 and not C_AuctionHouse.HasFullItemSearchResults(itemKey) and lookupTries + 1 < LOOKUP_TRIES then
-		lookupSent = false
-		lookupTries = lookupTries + 1
-		SendLookup()
+	if r and lookupSent and key == ResultKey(r.itemKey) then
+		local num = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
+		-- An empty first answer can be wrong; ask again before calling the item gone.
+		if num == 0 and not C_AuctionHouse.HasFullItemSearchResults(itemKey) and lookupTries + 1 < LOOKUP_TRIES then
+			lookupSent = false
+			lookupTries = lookupTries + 1
+			SendLookup()
+			return
+		end
+		lookup, lookupSent = nil, false
+		lookupToken = lookupToken + 1
+	elseif current and key == ResultKey(current.itemKey) then
+		r = current
+		-- A partial update without auctions says nothing yet.
+		if (C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0) == 0
+			and not C_AuctionHouse.HasFullItemSearchResults(itemKey) then return end
+	else
 		return
 	end
-	lookup, lookupSent = nil, false
-	lookupToken = lookupToken + 1
-
-	local best, count = nil, 0
-	for i = 1, num do
-		local info = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
-		if info and info.buyoutAmount and info.buyoutAmount > 0
-			and not info.containsOwnerItem and not bought[info.auctionID] then
-			count = count + (info.quantity or 1)
-			if not best or info.buyoutAmount < best.buyoutAmount then best = info end
-		end
-	end
-
-	if not best then
+	current, currentAt = r, GetTime()
+	if not TakeOffer(r) then
 		RemoveResult(r)
 		SetStatus(Name(r) .. " is no longer listed.")
-		return
 	end
-
-	local old = r.buyout
-	r.buyout = best.buyoutAmount
-	r.quantity = count
-	r.offer = { auctionID = best.auctionID, price = best.buyoutAmount, at = GetTime() }
-	Evaluate(r)
-	if old and best.buyoutAmount > old then
-		r.priceUp, r.oldPrice = true, old
-		SetStatus(("|cffff8000Price went up:|r %s now costs %s (was %s). Click it to confirm the new price.")
-			:format(Name(r), ns.CoinString(r.buyout), ns.CoinString(old)))
-	else
-		SetStatus(("%s: click to buy for %s."):format(Name(r), ns.CoinString(r.buyout)))
-	end
-	Rebuild()
-	RefreshTooltip(r)
 end
 
 local function QuickBuy(r)
@@ -364,9 +401,14 @@ local function QuickBuy(r)
 		return
 	end
 	if not OfferReady(r) then
-		SetStatus("Checking the current price of " .. Name(r) .. "...")
-		LookUp(r)
-		return
+		-- Held results can give the offer inside this click; it buys only at the shown price.
+		if not (HeldFresh(r) and TakeOffer(r) and OfferReady(r) and not r.priceUp) then
+			if not r.priceUp then
+				SetStatus("Checking the current price of " .. Name(r) .. "...")
+				LookUp(r)
+			end
+			return
+		end
 	end
 	local offer = r.offer
 	if GetMoney() < offer.price then
@@ -376,8 +418,16 @@ local function QuickBuy(r)
 	C_AuctionHouse.PlaceBid(offer.auctionID, offer.price)
 	bought[offer.auctionID] = true
 	r.offer = nil
-	SetStatus(("Bought %s for %s."):format(Name(r), ns.CoinString(offer.price)))
-	-- Show the next cheapest one, so a further click never buys at a price the list did not show.
+	local done = ("Bought %s for %s."):format(Name(r), ns.CoinString(offer.price))
+	-- Offer the next cheapest one from the held results. If it costs more, the
+	-- row is marked and the next click only confirms the price.
+	if HeldFresh(r) and TakeOffer(r, done) then return end
+	if current == r and C_AuctionHouse.HasFullItemSearchResults(r.itemKey) then
+		RemoveResult(r)
+		SetStatus(done .. " That was the last one.")
+		return
+	end
+	SetStatus(done)
 	LookUp(r)
 end
 
@@ -391,8 +441,8 @@ end
 
 local function Prefetch(row)
 	local r = row.result
-	if not r or OfferReady(r) or lookup == r or BuyViewShown() then return end
-	C_Timer.After(0.2, function()
+	if noAutoBuy or not r or OfferReady(r) or lookup == r or BuyViewShown() then return end
+	C_Timer.After(0.1, function()
 		if hoveredRow == row and row.result == r and row:IsMouseOver() then LookUp(r) end
 	end)
 end
@@ -452,6 +502,7 @@ driver:SetScript("OnEvent", function(_, event, ...)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		if scanning then StopScan() end
 		lookup, lookupSent, pendingOpen = nil, false, nil
+		current, currentAt = nil, nil
 		if ns.auctionPanel then ns.auctionPanel:Hide() end
 	elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
 		TryOpen()
@@ -648,7 +699,9 @@ local function InitRow(row, r)
 			end
 			local res = self.result
 			GameTooltip:AddLine(" ")
-			if res.priceUp then
+			if noAutoBuy then
+				GameTooltip:AddLine("Click to open it in the auction house (auto buy is off).", 1, 1, 1)
+			elseif res.priceUp then
 				GameTooltip:AddLine(("Price went up from %s to %s."):format(ns.CoinString(res.oldPrice), ns.CoinString(res.buyout)), 1, 0.5, 0)
 				GameTooltip:AddLine("Click to confirm the new price.", 1, 1, 1)
 			elseif OfferReady(res) then
@@ -656,7 +709,9 @@ local function InitRow(row, r)
 			else
 				GameTooltip:AddLine("Checking the current price...", 0.7, 0.7, 0.7)
 			end
-			GameTooltip:AddLine("Right-click to open it in the auction house.", 0.7, 0.7, 0.7)
+			if not noAutoBuy then
+				GameTooltip:AddLine("Right-click to open it in the auction house.", 0.7, 0.7, 0.7)
+			end
 			GameTooltip:Show()
 		end)
 		row:SetScript("OnLeave", function(self)
@@ -667,7 +722,7 @@ local function InitRow(row, r)
 			local res = self.result
 			if not res then return end
 			if IsModifiedClick() and res.link and HandleModifiedItemClick(res.link) then return end
-			if button == "RightButton" then
+			if button == "RightButton" or noAutoBuy then
 				OpenInAuctionHouse(res)
 			else
 				QuickBuy(res)
@@ -862,6 +917,36 @@ local function CreatePanel()
 	profitableLabel:SetText("Only show profitable")
 	panel.profitable = profitable
 
+	local noBuy = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+	noBuy:SetSize(26, 26)
+	noBuy:SetPoint("LEFT", profitableLabel, "RIGHT", 16, 0)
+	noBuy:SetScript("OnClick", function(self)
+		noAutoBuy = self:GetChecked() and true or false
+		local d = DB()
+		if d then d.ahNoAutoBuy = noAutoBuy end
+		if noAutoBuy then
+			-- Drop any price lookup and ready offers: nothing is bought from them now.
+			lookup, lookupSent = nil, false
+			lookupToken = lookupToken + 1
+			for _, r in ipairs(results) do r.offer, r.priceUp, r.oldPrice = nil, nil, nil end
+			SetStatus("Auto buy is off: click a row to open it in the auction house.")
+		else
+			SetStatus("Auto buy is on: click a row to buy the cheapest one at once.")
+		end
+		Rebuild()
+	end)
+	noBuy:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		GameTooltip:AddLine("No auto buy")
+		GameTooltip:AddLine("Clicking a row opens it in the auction house instead of buying it at once.", 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	noBuy:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	local noBuyLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	noBuyLabel:SetPoint("LEFT", noBuy, "RIGHT", 2, 0)
+	noBuyLabel:SetText("No auto buy")
+	panel.noAutoBuy = noBuy
+
 	CreateBracketButtons(panel, scan)
 
 	-- The list area, laid out like Blizzard's AuctionHouseItemListTemplate (the
@@ -984,6 +1069,8 @@ function ns.ShowAuctionPanel()
 	local d = DB()
 	onlyProfitable = d and d.ahOnlyProfitable or false
 	panel.profitable:SetChecked(onlyProfitable)
+	noAutoBuy = d and d.ahNoAutoBuy or false
+	panel.noAutoBuy:SetChecked(noAutoBuy)
 	wipe(brackets)
 	for i in pairs(d and d.ahBrackets or {}) do brackets[i] = true end
 	panel:UpdateBrackets()
