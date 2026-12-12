@@ -38,6 +38,7 @@ You need the Enchanting profession for this.
 Open your bags and a **Disenchant** button appears underneath, showing how many items are ready. Press it once per item. It works with the normal bags and with bag addons such as Baganator, Bagnon, AdiBags, ArkInventory and ElvUI.
 
 - It only disenchants **green** weapons and armor. It never touches blue or purple items.
+- It never disenchants trinkets.
 - It leaves alone anything that sells for more on the auction house than it would give disenchanted. Both sides are compared after the 5% cut, each rounded down the same way (with `/dv ahcut off`, both without it).
 - To move the button, hold **Alt** and drag it.
 - The button hides during combat and comes back when combat ends.
@@ -48,9 +49,10 @@ Open your bags and a **Disenchant** button appears underneath, showing how many 
 
 A **Disenchant Deals** window opens beside the auction house and always draws on top of the auction house and Auctionator. Press **Scan** to list every weapon and armor piece for sale, with its price, disenchant value and profit. The best deals are at the top.
 
-> **Careful: clicking an item buys it right away, with no "are you sure?" popup.**
+> **Careful: clicking an item buys it right away, with no "are you sure?" popup.** Tick **No auto buy** to turn this off: a click then opens the item in the normal auction house view instead.
 
 - A click only ever buys at the price you see. If the price is still being checked, click again.
+- After a buy, the next cheapest one of the same item is ready to buy straight away.
 - If the price went up, the row turns orange. Click once to accept the new price, then again to buy.
 - It never buys your own auctions.
 - Profit is an average: the disenchant value (after the 5% auction house cut on the materials) minus the price. Disenchant results are random.
